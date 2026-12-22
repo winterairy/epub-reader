@@ -1,6 +1,6 @@
 import type { ProjectSnapshot, Result } from "../../../shared/ipc";
 import { NEW_BOOK } from "../../../core/new-book";
-import type { Doc, DocKind } from "../lib/documents";
+import { orderPages, type Doc, type DocKind } from "../lib/documents";
 import { isDirty, projectState } from "../state/project-state";
 import { ask } from "../state/prompt-state";
 import { reviewDemoState } from "../state/review-demo-state";
@@ -102,11 +102,11 @@ async function offerRecovery(recovery: NonNullable<ProjectSnapshot["recovery"]>)
         const doc: Doc = {
           id: create.path, name: create.displayName, kind, role: create.role, isNew: true, saved: "",
           text: create.role === "image" ? "" : create.text,
-          ...(create.role === "image" ? { stageId: create.stageId } : { insertAfter: create.insertAfter }),
+          ...(create.role === "image" ? { stageId: create.stageId } : {}),
         };
         next = insertDoc(next, doc, create.role === "image" ? undefined : create.insertAfter ?? undefined);
       }
-      return next;
+      return state.pageOrder ? orderPages(next, state.pageOrder) : next;
     });
     if (state.book) project().setBook(state.book);
     project().bumpRevision();

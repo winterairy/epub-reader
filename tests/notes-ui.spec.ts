@@ -109,6 +109,23 @@ test("주석 정리는 항목이 없는 링크에 항목을 만들고, 고른 �
   expect(notes).not.toContain("사라진말");
 });
 
+test("같은 구역에서 고아 주석만 정리하고 페이지 순서를 바꿔 저장해도 정상 주석은 남는다", async ({ page }) => {
+  const orphan = `<p><a href="c2.xhtml#a09" id="b09">사라진말</a>: 고아.</p>`;
+  await openEpub(page, "주석 구역.epub", book("<p>둘째</p>", `<section class="notes">\n${orphan}\n${FIRST_NOTE}\n</section>`), "낱말");
+  await page.getByRole("menuitem", { name: "도구", exact: true }).click();
+  await page.getByRole("menuitem", { name: "주석 정리…", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "주석 정리" });
+  await dialog.getByRole("checkbox", { name: /사라진말/ }).check();
+  await dialog.getByRole("button", { name: "적용", exact: true }).click();
+  await page.getByRole("button", { name: "c2.xhtml", exact: true }).press("Alt+ArrowUp");
+  await save(page);
+  await page.reload();
+  await expect(body(page)).toContainText("둘째");
+  const notes = await codeOf(page, "caption.xhtml");
+  expect(notes).toContain(`<section class="notes">\n${FIRST_NOTE}\n</section>`);
+  expect(notes).not.toContain("사라진말");
+});
+
 test("책 설정에서 주석 페이지를 고르면 바로 저장되고 그 페이지에 항목을 넣는다", async ({ page }) => {
   await openEpub(page, "주석 시험.epub", book(`<p>둘째 장의 말뜻</p>`, ""), "낱말");
   await page.getByRole("menuitem", { name: "책", exact: true }).click();

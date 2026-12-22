@@ -4,7 +4,7 @@ import { ExplorerPanel } from "../components/sidebar/ExplorerPanel";
 import { MediaPanel } from "../components/sidebar/MediaPanel";
 import { SearchPanel } from "../components/sidebar/SearchPanel";
 import { TemplatesPanel } from "../components/sidebar/TemplatesPanel";
-import { addDocument, deleteDocument, importImages, purgeTrash, restoreDocument } from "../commands/items";
+import { addDocument, deleteDocument, importImages, movePage, purgeTrash, restoreDocument } from "../commands/items";
 import { startNewBook } from "../commands/open-book";
 import { runCommand } from "../commands/dispatch";
 import type { DocKind } from "../lib/documents";
@@ -45,7 +45,7 @@ export function ConnectedSidebar() {
     >
       {activity === "explorer" && (
         <ExplorerPanel title={title} docs={docs} codeOnly={codeOnly} trash={trashItems} activeId={activeId}
-          onOpen={previewDoc} onPin={openDoc} onAdd={(kind, afterId) => addDocument(kind, afterId)}
+          onOpen={previewDoc} onPin={openDoc} onMove={movePage} onAdd={(kind, afterId) => addDocument(kind, afterId)}
           onDuplicate={(id) => {
             const doc = docs.find((item) => item.id === id);
             if (doc) addDocument(doc.kind, id, true);

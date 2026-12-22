@@ -4,7 +4,7 @@ import { ResourceExplorer } from "../ResourceExplorer";
 import { Button } from "../ui/button";
 
 // 책 탐색기 사이드바: 항목 목록과 휴지통, 책 정보 설정 버튼.
-export function ExplorerPanel({ title, docs, codeOnly, trash, activeId, onOpen, onPin, onAdd, onDuplicate, onDelete, onRestore, onPurge, onSettings }: {
+export function ExplorerPanel({ title, docs, codeOnly, trash, activeId, onOpen, onPin, onMove, onAdd, onDuplicate, onDelete, onRestore, onPurge, onSettings }: {
   title: string;
   docs: Doc[];
   codeOnly: ReadonlySet<string>;
@@ -12,6 +12,7 @@ export function ExplorerPanel({ title, docs, codeOnly, trash, activeId, onOpen, 
   activeId: string;
   onOpen: (id: string) => void;
   onPin: (id: string) => void;
+  onMove: (id: string, target: string, side: "before" | "after") => void;
   onAdd: (kind: DocKind, afterId?: string) => void;
   onDuplicate: (id: string) => void;
   onDelete: (id: string) => void;
@@ -22,7 +23,7 @@ export function ExplorerPanel({ title, docs, codeOnly, trash, activeId, onOpen, 
   return (
     <>
       <ResourceExplorer title={title} docs={docs} codeOnly={codeOnly} trash={trash} activeId={activeId}
-        onOpen={onOpen} onPin={onPin} onAdd={onAdd} onDuplicate={onDuplicate} onDelete={onDelete} onRestore={onRestore} onPurge={onPurge} />
+        onOpen={onOpen} onPin={onPin} onMove={onMove} onAdd={onAdd} onDuplicate={onDuplicate} onDelete={onDelete} onRestore={onRestore} onPurge={onPurge} />
       <Button variant="ghost" className="sidebar-action" onClick={onSettings}>
         책 정보 설정
       </Button>

@@ -164,6 +164,87 @@ async function fourChapters() {
 const permutations = <T>(items: T[]): T[][] => items.length <= 1 ? [items] : items.flatMap((item, index) =>
   permutations([...items.slice(0, index), ...items.slice(index + 1)]).map((rest) => [item, ...rest]));
 
+test("본문 순서는 itemref 원문만 바꾸고 주석·목차·누락된 파일의 자리를 지킨다", async () => {
+  const { session, files } = await fourChapters();
+  const [a, b, c, d] = CHAPTERS;
+  const first = '<itemref idref="chapter-001" linear="no" properties="page-spread-left"></itemref>';
+  const last = '<itemref idref="chapter-004"/>';
+  const source = read(files, NEW_BOOK.opfPath)
+    .replace('<itemref idref="chapter-001"/>', first + '<!-- 그대로 -->')
+    .replace(/\r?\n/g, "\r\n");
+  files.set(NEW_BOOK.opfPath, { bytes: new TextEncoder().encode(source), mtimeMs: Date.now() });
+  files.delete(b);
+  value(await session.reload());
+  const before = new Map(files);
+  const request = { sessionId: "s", writes: [], creates: [], pageOrder: [d, c, a] };
+  expect(value(await session.save(request)).opf.status).toBe("written");
+  expect(read(files, NEW_BOOK.opfPath)).toBe(source.replace(first, "FIRST_REF").replace(last, first).replace("FIRST_REF", last));
+  for (const [path, entry] of before) if (path !== NEW_BOOK.opfPath) expect(files.get(path)).toEqual(entry);
+  const reopened = value(await openProject(session.fs));
+  expect(reopened.model.spine).toEqual([d, b, c, a]);
+  expect(value(await session.save(request)).opf.status).toBe("unchanged");
+});
+
+test("같은 본문이 두 번 나와도 기존 순서를 건드리지 않는 페이지 추가는 저장한다", async () => {
+  const { session, files } = await newSession();
+  const ref = '<itemref idref="chapter-001"/>';
+  const source = read(files, NEW_BOOK.opfPath).replace(ref, ref + ref);
+  files.set(NEW_BOOK.opfPath, { bytes: new TextEncoder().encode(source), mtimeMs: Date.now() });
+  value(await session.reload());
+  const [a, b] = CHAPTERS;
+  const create = { path: b, role: "body" as const, text: "<p>둘</p>", displayName: "2장", insertAfter: a };
+  value(await session.save({ sessionId: "s", writes: [], creates: [create], pageOrder: [a, b] }));
+  expect(read(files, NEW_BOOK.opfPath).split(ref)).toHaveLength(3);
+  expect(value(await openProject(session.fs)).model.spine).toEqual([a, b]);
+  expect((await session.save({ sessionId: "s", writes: [], creates: [], pageOrder: [b, a] })).ok).toBe(false);
+});
+
+test("본문 순서에 중복·누락·본문 밖 파일이 있으면 저장 전에 거부한다", async () => {
+  const { session, files } = await fourChapters();
+  const [a, b, c] = CHAPTERS;
+  const before = new Map(files);
+  for (const pageOrder of [[a, b, c], [a, b, c, c], [a, b, c, NEW_BOOK.navPath], [a, b, c, NEW_BOOK.stylePath]]) {
+    expect((await session.save({ sessionId: "s", writes: [{ path: a, text: "변경", baseHash: "" }], creates: [], pageOrder })).ok).toBe(false);
+    expect(files).toEqual(before);
+  }
+});
+
+test("새 페이지와 순서를 함께 저장하고 재시작 뒤 휴지통에서 이전 페이지 뒤에 복원한다", async () => {
+  const { session } = await fourChapters();
+  const [a, b, c, d] = CHAPTERS;
+  const id = value(await session.trashMove(b, undefined)).entry.id;
+  const e = "OEBPS/text/extra.xhtml";
+  const pageOrder = [d, e, a, c];
+  value(await session.save({
+    sessionId: "s", writes: [], pageOrder,
+    creates: [{ path: e, role: "body", displayName: "추가", text: "<p>추가</p>", insertAfter: c }],
+  }));
+  const reopened = new ProjectSession(session.fs, value(await openProject(session.fs)), "test");
+  expect(reopened.model.spine).toEqual(pageOrder);
+  expect(value(await reopened.trashRestore(id)).spineIndex).toBe(3);
+  expect(reopened.model.spine).toEqual([d, e, a, b, c]);
+});
+
+test("본문 순서만 바뀌어도 복구본을 제안하고 저장 성공 후 지운다", async () => {
+  const env = memoryPlatform(new Map());
+  const backend = createBackend(env.platform);
+  env.pick("");
+  const locationToken = (await backend.pickCreateLocation())!.locationToken;
+  const { sessionId } = value(await backend.createProject({ discardUnsaved: false, title: "순서", locationToken }));
+  const [a, b] = CHAPTERS;
+  value(await backend.save({ sessionId, writes: [], creates: [{ path: b, role: "body", displayName: "둘", text: "", insertAfter: a }] }));
+  const state = { book: null, creates: [], pageOrder: [b, a] };
+  value(await backend.recoveryPutState({ sessionId, state }));
+  const again = createBackend(env.platform);
+  const id = (await again.getState()).recent[0].id;
+  const reopened = value(await again.openRecent({ discardUnsaved: false, id }));
+  expect(reopened.recovery).not.toBeNull();
+  expect(reopened.spine).toEqual([a, b]);
+  expect(value(await again.recoveryLoad({ sessionId: reopened.sessionId })).state).toEqual(state);
+  value(await again.save({ sessionId: reopened.sessionId, writes: [], creates: [], pageOrder: state.pageOrder }));
+  expect(value(await again.openRecent({ discardUnsaved: false, id }))).toMatchObject({ recovery: null, spine: [b, a] });
+});
+
 test("이웃한 페이지를 여러 개 지워도 어떤 순서로 복원하든 원래 순서로 돌아온다 (5.5 순서 목록)", async () => {
   // 1~3장을 지우는 순서 6가지 × 복원하는 순서 6가지. 4장은 남아 있다.
   for (const deleteOrder of permutations([0, 1, 2])) for (const restoreOrder of permutations([0, 1, 2])) {

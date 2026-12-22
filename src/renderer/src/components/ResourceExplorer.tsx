@@ -1,6 +1,6 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type DragEvent } from "react";
 import { ContextMenu, DropdownMenu } from "radix-ui";
-import { CodeBracketIcon, DocumentDuplicateIcon, DocumentTextIcon, PhotoIcon, PlusIcon, TrashIcon } from "@heroicons/react/24/outline";
+import { ArrowDownIcon, ArrowUpIcon, CodeBracketIcon, DocumentDuplicateIcon, DocumentTextIcon, PhotoIcon, PlusIcon, TrashIcon } from "@heroicons/react/24/outline";
 import { canDelete, isDirtyDoc, type Doc, type DocKind } from "../lib/documents";
 import { Button } from "./ui/button";
 import { IconButton } from "./IconButton";
@@ -13,7 +13,14 @@ const groups = [
   { kind: "image", title: "이미지", label: "이미지", choice: "이미지…", add: "이미지 가져오기…", icon: PhotoIcon },
 ] as const;
 
-export function ResourceExplorer({ title, docs, codeOnly, trash, activeId, onOpen, onPin, onAdd, onDuplicate, onDelete, onRestore, onPurge }: {
+type Side = "before" | "after";
+
+function dropSide(event: DragEvent<HTMLButtonElement>): Side {
+  const rect = event.currentTarget.getBoundingClientRect();
+  return event.clientY < rect.top + rect.height / 2 ? "before" : "after";
+}
+
+export function ResourceExplorer({ title, docs, codeOnly, trash, activeId, onOpen, onPin, onMove, onAdd, onDuplicate, onDelete, onRestore, onPurge }: {
   title: string;
   docs: Doc[];
   /** 코드 편집 전용인 본문 파일(AC-04-17). */
@@ -24,6 +31,7 @@ export function ResourceExplorer({ title, docs, codeOnly, trash, activeId, onOpe
   onOpen: (id: string) => void;
   /** 두 번 누름: 고정 탭으로 연다. */
   onPin: (id: string) => void;
+  onMove: (id: string, target: string, side: Side) => void;
   onAdd: (kind: DocKind, afterId?: string) => void;
   onDuplicate: (id: string) => void;
   onDelete: (id: string) => void;
@@ -35,6 +43,20 @@ export function ResourceExplorer({ title, docs, codeOnly, trash, activeId, onOpe
   const section = useRef<HTMLDivElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<HTMLButtonElement | null>(null);
+  const dragging = useRef<HTMLButtonElement | null>(null);
+  const [drop, setDrop] = useState<{ id: string; side: Side } | null>(null);
+  function endDrag() {
+    dragging.current = null;
+    setDrop(null);
+  }
+  function move(button: HTMLButtonElement, target: Doc | undefined, side: Side) {
+    if (!target || target.role !== "body") return;
+    onMove(button.dataset.page!, target.id, side);
+    requestAnimationFrame(() => {
+      button.focus({ preventScroll: true });
+      button.scrollIntoView({ block: "nearest" });
+    });
+  }
   function add(kind: DocKind, afterId?: string) {
     setExpanded((current) => ({ ...current, [kind]: true }));
     onAdd(kind, afterId);
@@ -75,11 +97,46 @@ export function ResourceExplorer({ title, docs, codeOnly, trash, activeId, onOpe
                 </ContextMenu.Content>
               </ContextMenu.Portal>
             </ContextMenu.Root>
-            {items.map((doc) => (
+            {items.map((doc, index) => (
               <ContextMenu.Root key={doc.id}>
                 <ContextMenu.Trigger asChild>
                   <Button variant="ghost" className={`tree-file ${activeId === doc.id ? "selected" : ""}`}
                     aria-label={doc.name} aria-current={activeId === doc.id ? "page" : undefined}
+                    {...(doc.role === "body" && {
+                      "data-page": doc.id,
+                      "data-drop": drop?.id === doc.id ? drop.side : undefined,
+                      "aria-keyshortcuts": "Alt+ArrowUp Alt+ArrowDown",
+                      title: "드래그하거나 Alt + ↑ / ↓ 키로 페이지 이동",
+                      draggable: true,
+                      onKeyDown: (event) => {
+                        if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+                        if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+                        event.preventDefault();
+                        const up = event.key === "ArrowUp";
+                        move(event.currentTarget, items[index + (up ? -1 : 1)], up ? "before" : "after");
+                      },
+                      onDragStart: (event) => {
+                        dragging.current = event.currentTarget;
+                        event.dataTransfer.effectAllowed = "move";
+                        event.dataTransfer.setData("application/x-epub-page", doc.id);
+                      },
+                      onDragOver: (event) => {
+                        if (!dragging.current || dragging.current === event.currentTarget) return;
+                        event.preventDefault();
+                        event.dataTransfer.dropEffect = "move";
+                        setDrop({ id: doc.id, side: dropSide(event) });
+                      },
+                      onDragLeave: (event) => {
+                        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDrop(null);
+                      },
+                      onDragEnd: endDrag,
+                      onDrop: (event) => {
+                        if (!dragging.current) return;
+                        event.preventDefault();
+                        move(dragging.current, doc, dropSide(event));
+                        endDrag();
+                      },
+                    })}
                     onClick={() => onOpen(doc.id)} onDoubleClick={() => onPin(doc.id)} onContextMenu={(event) => { returnFocus.current = event.currentTarget; }}>
                     <Icon className={`file-icon size-4 ${kind === "css" ? "css" : ""}`} aria-hidden="true" />
                     <span className="page-name">{doc.name}</span>
@@ -92,6 +149,18 @@ export function ResourceExplorer({ title, docs, codeOnly, trash, activeId, onOpe
                     if (deleting) event.preventDefault();
                   }}>
                     <ContextMenu.Item onSelect={() => onOpen(doc.id)}><Icon aria-hidden="true" /> {label} 열기</ContextMenu.Item>
+                    {doc.role === "body" && (
+                      <>
+                        <ContextMenu.Item disabled={items[index - 1]?.role !== "body"}
+                          onSelect={() => move(returnFocus.current!, items[index - 1], "before")}>
+                          <ArrowUpIcon aria-hidden="true" /> 위로 이동 <kbd>Alt + ↑</kbd>
+                        </ContextMenu.Item>
+                        <ContextMenu.Item disabled={items[index + 1]?.role !== "body"}
+                          onSelect={() => move(returnFocus.current!, items[index + 1], "after")}>
+                          <ArrowDownIcon aria-hidden="true" /> 아래로 이동 <kbd>Alt + ↓</kbd>
+                        </ContextMenu.Item>
+                      </>
+                    )}
                     <ContextMenu.Item onSelect={() => add(kind, doc.id)}>
                       <PlusIcon aria-hidden="true" /> {kind === "html" ? "다음에 페이지 추가" : addLabel}
                     </ContextMenu.Item>

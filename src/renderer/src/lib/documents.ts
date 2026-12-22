@@ -14,8 +14,6 @@ export type Doc = {
   saved: string;
   /** 아직 저장하지 않은 새 파일. */
   isNew: boolean;
-  /** 새 본문 파일을 읽기 순서에서 넣을 자리(그 앞 파일의 경로). */
-  insertAfter?: string | null;
   /** 저장 대기 중인 이미지. */
   stageId?: string;
   /** 이미지를 보여 줄 Blob URL. 필요할 때 읽는다. */
@@ -23,6 +21,17 @@ export type Doc = {
 };
 
 export const isDirtyDoc = (doc: Doc) => doc.isNew || doc.text !== doc.saved;
+
+export const pagePaths = (docs: Doc[]) => docs.filter((doc) => doc.role === "body").map((doc) => doc.id);
+
+/** 복구본과 현재 책 양쪽에 있는 본문만 재배치한다. 나머지 파일은 자리를 지킨다. */
+export function orderPages(docs: Doc[], paths: string[]): Doc[] {
+  const pages = new Map(docs.filter((doc) => doc.role === "body").map((doc) => [doc.id, doc]));
+  const ordered = paths.filter((path) => pages.has(path));
+  const selected = new Set(ordered);
+  let index = 0;
+  return docs.map((doc) => selected.has(doc.id) ? pages.get(ordered[index++])! : doc);
+}
 
 /** 1단계에서 휴지통으로 옮길 수 있는 역할(5.5, AC-01-55). */
 export const canDelete = (doc: Doc) => doc.role === "body" || doc.role === "style" || doc.role === "image";

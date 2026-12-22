@@ -4,7 +4,7 @@
 import { FsError, type FsPort } from "./fs-port";
 import { readOpf, type OpfModel } from "./opf";
 import {
-  addManifestItem, addSpineRef, itemrefXml, itemXml, readItemXml, removeManifestItem, setBookInfo, uniqueId, verifyOpf,
+  addManifestItem, addSpineRef, itemrefXml, itemXml, readItemXml, removeManifestItem, reorderSpine, setBookInfo, uniqueId, verifyOpf,
 } from "./opf-edit";
 import { openProject, type OpenedProject } from "./project";
 import { liveToken, mergeOrder, replaceToken, restorePlace, storedOrder, trashToken } from "./trash-order";
@@ -28,6 +28,7 @@ const spinePaths = (opf: OpfModel): string[] => {
   return opf.spine.map((ref) => byId.get(ref.idref)).filter((path): path is string => Boolean(path));
 };
 const trashIds = (file: ProjectFile) => new Set(file.trash.map((entry) => entry.id));
+const visiblePages = (files: FileEntry[]) => files.filter((file) => file.role === "body" && file.editable).map((file) => file.path);
 
 const bytesEqual = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((value, index) => value === b[index]);
 const asError = (error: unknown): AppError => {
@@ -194,7 +195,7 @@ export class ProjectSession {
 
   private async saveNow(request: SaveRequest): Promise<SaveResult> {
     const files: Extract<SaveResult, { ok: true }>["value"]["files"] = [];
-    if (!request.book && !request.writes.length && !request.creates.length) return ok({ files, opf: { status: "unchanged" } });
+    if (!request.book && !request.pageOrder && !request.writes.length && !request.creates.length) return ok({ files, opf: { status: "unchanged" } });
     const opfPath = this.opened.model.opfPath;
 
     // 2. 사전 검사: 디스크를 바꾸기 전에 전부.
@@ -248,7 +249,7 @@ export class ProjectSession {
       opfText = changed;
     }
     const manifest = current.opf.manifest.map((item) => ({ id: item.id, path: item.path }));
-    const spine = current.opf.spine.map((ref) => ref.idref);
+    let spine = current.opf.spine.map((ref) => ref.idref);
     const byPath = new Map(current.opf.manifest.filter((item) => item.path).map((item) => [item.path!, item.id]));
     const reserved = new Set<string>();
     for (const create of request.creates) {
@@ -270,6 +271,16 @@ export class ProjectSession {
         opfText = inserted.text;
         spine.splice(inserted.index, 0, id);
       }
+    }
+    if (request.pageOrder) {
+      const pages = new Set(visiblePages(this.model.files));
+      for (const create of request.creates) if (create.role === "body") pages.add(create.path);
+      if (request.pageOrder.length !== pages.size || request.pageOrder.some((path) => !pages.delete(path)))
+        return fail("INVALID_REQUEST", { path: opfPath, detail: "PAGE_ORDER" });
+      const ordered = reorderSpine(opfText, opfPath, request.pageOrder);
+      if (!ordered) return fail("OPF_UNREADABLE", { path: opfPath, detail: "PAGE_ORDER" });
+      opfText = ordered.text;
+      spine = ordered.spine;
     }
     if (!verifyOpf(opfText, opfPath, { book, manifest, spine })) return fail("OPF_UNREADABLE", { path: opfPath, detail: "VERIFY" });
 
@@ -546,7 +557,7 @@ export class ProjectSession {
     const reopened = await this.reload();
     const file = reopened.ok ? reopened.value.model.files.find((candidate) => candidate.path === target) : undefined;
     if (!file) return fail("IO_ERROR", { path: target });
-    return ok({ file, spineIndex: spineIndex === null ? null : reopened.ok ? reopened.value.model.spine.indexOf(target) : spineIndex, opfHash: await sha256(opfBytes) });
+    return ok({ file, spineIndex: spineIndex === null ? null : visiblePages(this.model.files).indexOf(target), opfHash: await sha256(opfBytes) });
   }
 
   /** 주석 페이지 선택을 project.json에 쓴다(바로 디스크에 반영). */

@@ -3,7 +3,7 @@
 
 import { z } from "zod";
 import type { FsPort } from "./fs-port";
-import { saveRequestSchema, type RecoveryState, type Result } from "../shared/ipc";
+import { recoveryStateSchema, type RecoveryState, type Result } from "../shared/ipc";
 import { fail, ok } from "../shared/ipc";
 import { FORMAT_VERSION } from "../shared/limits";
 import { decodeText, encodeText, sha256 } from "../shared/text-codec";
@@ -13,7 +13,7 @@ const metaSchema = z.object({
   formatVersion: z.literal(FORMAT_VERSION),
   projectDisplayPath: z.string().max(2048),
   updatedAt: z.iso.datetime(),
-  state: z.object({ book: saveRequestSchema.shape.book.unwrap().nullable(), creates: saveRequestSchema.shape.creates }).strict(),
+  state: recoveryStateSchema,
   files: z.record(z.string(), z.object({ blob: z.string().regex(/^[a-f0-9]{16,64}\.txt$/), baseHash: z.string().max(64) }).strict()),
   staged: z.record(z.string(), z.object({ blob: z.string().regex(/^[a-f0-9-]{36}$/), suggestedPath: z.string(), displayName: z.string() }).strict()).optional(),
 }).strict();
@@ -101,7 +101,7 @@ export class RecoveryStore {
   putState(state: RecoveryState): Promise<Result<void>> {
     return this.wrap(async () => {
       const meta = (await this.readMeta()) ?? this.empty();
-      meta.state = { book: state.book ?? null, creates: saveRequestSchema.shape.creates.parse(state.creates) };
+      meta.state = recoveryStateSchema.parse(state);
       // 보관한 이미지 가운데 더는 새 파일 목록에 없는 것은 지운다.
       const live = new Set(meta.state.creates.flatMap((create) => (create.role === "image" ? [create.stageId] : [])));
       for (const [stageId, value] of Object.entries(meta.staged ?? {}))
@@ -150,7 +150,7 @@ export class RecoveryStore {
     const meta = await this.serial(() => this.readMeta());
     if (!meta) return null;
     const paths = Object.keys(meta.files);
-    if (!paths.length && !meta.state.book && !meta.state.creates.length) return null;
+    if (!paths.length && !meta.state.book && !meta.state.creates.length && !meta.state.pageOrder) return null;
     const changedOutside: string[] = [];
     for (const path of paths) {
       const bytes = await diskBytes(path).catch(() => null);

@@ -1,7 +1,7 @@
 import { createStore, useStore } from "zustand";
 import type { BookInfo, ProjectSnapshot, RecentItem } from "../../../shared/ipc";
 import type { TrashEntry } from "../../../shared/project-file";
-import { isDirtyDoc, type Doc } from "../lib/documents";
+import { isDirtyDoc, pagePaths, type Doc } from "../lib/documents";
 
 // 열린 책의 내용(design.md 5.1, 13.4의 project 상태): 세션, 파일별 편집 중 내용과 디스크 내용, 책 정보, 휴지통.
 // 디스크를 바꾸는 일은 commands/가 ProjectStore로 하고, 성공한 결과만 여기에 반영한다.
@@ -16,6 +16,7 @@ type ProjectValues = {
   docs: Doc[];
   book: BookInfo;
   savedBook: BookInfo;
+  savedOrder: string[];
   trash: TrashEntry[];
   recent: RecentItem[];
   /** 열기·저장·휴지통 조작이 진행 중. 그동안 같은 조작을 다시 받지 않는다. */
@@ -31,7 +32,7 @@ type ProjectValues = {
 type ProjectActions = {
   load: (open: OpenBook, docs: Doc[], trash: TrashEntry[]) => void;
   close: () => void;
-  setDocs: (update: (docs: Doc[]) => Doc[]) => void;
+  setDocs: (update: (docs: Doc[]) => Doc[], savedOrder?: string[]) => void;
   setText: (id: string, text: string) => void;
   setBook: (book: BookInfo) => void;
   setSavedBook: (book: BookInfo) => void;
@@ -50,9 +51,14 @@ const emptyBook: BookInfo = { title: "", author: "", language: "ko" };
 
 export const sameBook = (a: BookInfo, b: BookInfo) => a.title === b.title && a.author === b.author && a.language === b.language;
 
-/** 미저장 판단(5.1): 파일은 text !== saved 또는 새 파일, 책은 책 정보가 디스크와 다를 때. */
-export const isDirty = (state: Pick<ProjectValues, "docs" | "book" | "savedBook" | "open">) =>
-  state.open !== null && (state.docs.some(isDirtyDoc) || !sameBook(state.book, state.savedBook));
+export function orderChanged(docs: Doc[], savedOrder: string[]) {
+  let index = 0;
+  for (const doc of docs) if (doc.role === "body" && doc.id !== savedOrder[index++]) return true;
+  return index !== savedOrder.length;
+}
+
+export const isDirty = (state: Pick<ProjectValues, "docs" | "book" | "savedBook" | "savedOrder" | "open">) =>
+  state.open !== null && (state.docs.some(isDirtyDoc) || !sameBook(state.book, state.savedBook) || orderChanged(state.docs, state.savedOrder));
 
 export function createProjectState() {
   return createStore<ProjectState>()((set) => ({
@@ -60,6 +66,7 @@ export function createProjectState() {
     docs: [],
     book: emptyBook,
     savedBook: emptyBook,
+    savedOrder: [],
     trash: [],
     recent: [],
     busy: false,
@@ -68,10 +75,10 @@ export function createProjectState() {
     notesPage: null,
     load: (open, docs, trash) => {
       const book = { title: open.book.title, author: open.book.author, language: open.book.language };
-      set((state) => ({ open, docs, trash, book, savedBook: book, recoveryFailed: false, revision: state.revision + 1 }));
+      set((state) => ({ open, docs, trash, book, savedBook: book, savedOrder: pagePaths(docs), recoveryFailed: false, revision: state.revision + 1 }));
     },
-    close: () => set({ open: null, docs: [], trash: [], book: emptyBook, savedBook: emptyBook, recoveryFailed: false, notesPage: null }),
-    setDocs: (update) => set((state) => ({ docs: update(state.docs) })),
+    close: () => set({ open: null, docs: [], trash: [], book: emptyBook, savedBook: emptyBook, savedOrder: [], recoveryFailed: false, notesPage: null }),
+    setDocs: (update, savedOrder) => set((state) => ({ docs: update(state.docs), savedOrder: savedOrder ?? state.savedOrder })),
     setText: (id, text) => set((state) => ({ docs: state.docs.map((doc) => (doc.id === id && doc.text !== text ? { ...doc, text } : doc)) })),
     setBook: (book) => set({ book }),
     setSavedBook: (savedBook) => set({ savedBook }),

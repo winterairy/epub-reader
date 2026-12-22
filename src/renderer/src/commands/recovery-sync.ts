@@ -19,7 +19,7 @@ export function startRecoverySync(): () => void {
   function stateOf(): RecoveryState {
     const request = buildSaveRequest();
     const { book, savedBook } = project();
-    return { book: sameBook(book, savedBook) ? null : book, creates: request?.creates ?? [] };
+    return { book: sameBook(book, savedBook) ? null : book, creates: request?.creates ?? [], pageOrder: request?.pageOrder };
   }
 
   async function flush() {
@@ -75,7 +75,8 @@ export function startRecoverySync(): () => void {
     }
     if (next.docs === previous.docs && next.book === previous.book) return;
     const before = new Map(previous.docs.map((doc) => [doc.id, doc]));
-    let structural = !sameBook(next.book, previous.book) || next.docs.length !== previous.docs.length;
+    let structural = !sameBook(next.book, previous.book) || next.savedOrder !== previous.savedOrder
+      || next.docs.length !== previous.docs.length || next.docs.some((doc, index) => doc.id !== previous.docs[index].id);
     for (const doc of next.docs) {
       const old = before.get(doc.id);
       if (!old) structural = true;

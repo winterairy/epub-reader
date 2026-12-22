@@ -2,7 +2,7 @@
 // main은 모든 처리기에서 발신 창 확인 → 아래 입력 스키마 검증 → 크기 한도 확인 → 처리 순서를 따른다(4.1의 5).
 
 import { z } from "zod";
-import { MAX_SAVE_ITEMS, MAX_TEXT_BYTES, MAX_TITLE } from "./limits";
+import { EPUB_LIMITS, MAX_SAVE_ITEMS, MAX_TEXT_BYTES, MAX_TITLE } from "./limits";
 import type { TrashEntry } from "./project-file";
 
 export const errorCodes = [
@@ -90,10 +90,13 @@ const S = { sessionId };
 const L = { discardUnsaved: z.boolean() };
 const bookInfo = z.object({ title: z.string().max(MAX_TITLE), author: z.string().max(MAX_TITLE), language: z.string().max(100) }).strict();
 const displayName = z.string().min(1).max(200);
+const pageOrder = z.array(relPath).min(1).max(EPUB_LIMITS.entryCount).refine((paths) => new Set(paths).size === paths.length);
 
 export const saveRequestSchema = z.object({
   ...S,
   book: bookInfo.optional(),
+  /** 탐색기에 표시된 본문 경로의 순서. 새 본문도 포함한다. */
+  pageOrder: pageOrder.optional(),
   writes: z.array(z.object({ path: relPath, text, baseHash: z.string().max(64) }).strict()),
   creates: z.array(z.discriminatedUnion("role", [
     z.object({ path: relPath, role: z.literal("body"), text, displayName, insertAfter: relPath.nullable() }).strict(),
@@ -106,8 +109,10 @@ export type SaveResult = Result<{
   files: { path: string; status: "written" | "unchanged" | "failed"; hash?: string; error?: AppError }[];
   opf: { status: "written" | "unchanged" | "failed"; hash?: string; error?: AppError };
 }>;
-export type RecoveryState = { book: SaveRequest["book"] | null; creates: SaveRequest["creates"] };
-const recoveryStateSchema = z.object({ book: bookInfo.nullable(), creates: z.array(z.unknown()).max(MAX_SAVE_ITEMS) }).strict();
+export const recoveryStateSchema = z.object({
+  book: bookInfo.nullable(), creates: saveRequestSchema.shape.creates.max(MAX_SAVE_ITEMS), pageOrder: pageOrder.optional(),
+}).strict();
+export type RecoveryState = z.infer<typeof recoveryStateSchema>;
 
 const empty = z.undefined();
 /** 채널 이름 → 입력 스키마. 입력이 없는 채널은 undefined만 받는다. */

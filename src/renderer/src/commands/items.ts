@@ -1,6 +1,6 @@
 import { bodyDocument } from "../../../core/new-book";
 import { basename, dirname, joinPath, relativeHref } from "../../../shared/paths";
-import { uniqueName, type Doc, type DocKind } from "../lib/documents";
+import { orderPages, pagePaths, uniqueName, type Doc, type DocKind } from "../lib/documents";
 import { projectState } from "../state/project-state";
 import { workbenchState } from "../state/workbench-state";
 import { projectStore } from "../store";
@@ -52,7 +52,7 @@ export function addNotesPage(fileName: string): string {
   let path = joinPath(folder, fileName);
   if (taken().has(path.toLowerCase())) path = nextPath(folder, fileName.replace(/\.xhtml$/, ""), ".xhtml", 1, 2);
   const after = docs.filter((item) => item.role === "body").at(-1)?.id ?? null;
-  const doc: Doc = { id: path, name: "주석", kind: "html", role: "body", isNew: true, saved: "", insertAfter: after, text: newBody("주석", "<h1>주석</h1>", path) };
+  const doc: Doc = { id: path, name: "주석", kind: "html", role: "body", isNew: true, saved: "", text: newBody("주석", "<h1>주석</h1>", path) };
   project().setDocs((current) => insertDoc(current, doc, after ?? undefined));
   return path;
 }
@@ -76,20 +76,35 @@ export function addDocument(kind: DocKind, afterId?: string, duplicate = false):
       while (docs.some((item) => item.name === `${number}장`)) number++;
       name = `${number}장`;
     }
-    const after = afterId ?? docs.filter((item) => item.role === "body").at(-1)?.id ?? null;
-    doc = { id: path, name, kind, role: "body", isNew: true, saved: "", insertAfter: after,
+    doc = { id: path, name, kind, role: "body", isNew: true, saved: "",
       text: source ? source.text : newBody(name, "<h1>새 페이지</h1>\n<p></p>", path) };
   } else if (kind === "css") {
     const path = nextPath(folderFor("css"), "style", ".css", 1, 2);
     let name = source ? uniqueName(source.name, docs, true) : "스타일";
     for (let number = 2; !source && docs.some((item) => item.name === name); number++) name = `스타일 ${number}`;
     doc = { id: path, name, kind, role: "style",
-      isNew: true, saved: "", insertAfter: null, text: source ? source.text : "/* 책 스타일 */\n" };
+      isNew: true, saved: "", text: source ? source.text : "/* 책 스타일 */\n" };
   } else return;
-  project().setDocs((current) => insertDoc(current, doc, afterId));
+  const anchor = docs.find((item) => item.id === afterId && item.role === doc.role);
+  project().setDocs((current) => insertDoc(current, doc, anchor?.id));
   workbench().openDoc(doc.id);
   if (!duplicate) workbench().setMode("rich");
   workbench().setNotice(`${doc.name} ${duplicate ? "복제" : "추가"} · 저장하면 프로젝트 폴더에 파일이 만들어집니다.`);
+}
+
+export function movePage(id: string, target: string, side: "before" | "after"): void {
+  const { open, docs, busy } = project();
+  if (!open || busy || id === target) return;
+  const paths = pagePaths(docs);
+  const from = paths.indexOf(id);
+  if (from < 0 || !paths.includes(target)) return;
+  paths.splice(from, 1);
+  const to = paths.indexOf(target) + (side === "after" ? 1 : 0);
+  if (from === to) return;
+  paths.splice(to, 0, id);
+  project().setDocs(() => orderPages(docs, paths));
+  const name = docs.find((doc) => doc.id === id)!.name;
+  workbench().setNotice(`${name} · ${paths.length}개 페이지 중 ${to + 1}번째로 이동했습니다. 목차는 그대로 유지됩니다.`);
 }
 
 /** 이미지를 골라 저장 대기로 올린다(AC-01-21). 프로젝트 폴더에는 저장할 때 쓴다. */
@@ -141,9 +156,7 @@ export async function deleteDocument(id: string): Promise<void> {
     const index = current.findIndex((item) => item.id === id);
     const next = current.filter((item) => item.id !== id);
     if (doc.imageUrl) URL.revokeObjectURL(doc.imageUrl);
-    // 이 항목 뒤에 넣기로 한 새 본문 파일은 앞 항목 뒤로 옮긴다.
-    const previous = current.slice(0, index).filter((item) => item.role === "body").at(-1)?.id ?? null;
-    project().setDocs(() => next.map((item) => (item.insertAfter === id ? { ...item, insertAfter: previous } : item)));
+    project().setDocs(() => next, project().savedOrder.filter((path) => path !== id));
     project().setTrash((trash) => [...trash, moved.value.entry]);
     const { tabs, activeId: currentId } = workbench();
     const nextTabs = tabs.filter((tab) => tab !== id);
@@ -184,18 +197,19 @@ export async function restoreDocument(entryId: string): Promise<void> {
       text = read.ok ? read.value.text : "";
     }
     const doc: Doc = { id: file.path, name: file.displayName, kind, role: file.role, text, saved: text, isNew: false };
-    project().setDocs((docs) => {
-      if (kind === "html" && spineIndex !== null) {
-        const bodies = docs.filter((item) => item.role === "body" && !item.isNew);
-        const before = bodies[spineIndex];
-        if (before) {
-          const next = [...docs];
-          next.splice(next.indexOf(before), 0, doc);
-          return next;
-        }
-      }
-      return insertDoc(docs, doc);
-    });
+    if (file.role === "body" && spineIndex !== null) {
+      // 저장한 순서에서는 복원된 위치에, 편집 중인 순서에서는 같은 앞 페이지 뒤에 넣는다.
+      const saved = [...project().savedOrder];
+      const previous = saved[spineIndex - 1];
+      saved.splice(spineIndex, 0, file.path);
+      project().setDocs((docs) => {
+        if (previous) return insertDoc(docs, doc, previous);
+        // 맨 앞에 추가해 둔 미저장 페이지는 복원 뒤에도 앞에 둔다.
+        const first = docs.findIndex((item) => item.role === "body" && !item.isNew);
+        if (first < 0) return insertDoc(docs, doc);
+        return [...docs.slice(0, first), doc, ...docs.slice(first)];
+      }, saved);
+    } else project().setDocs((docs) => insertDoc(docs, doc));
     workbench().openDoc(file.path);
     workbench().setNotice(file.path === entry.originalPath ? `${name} 복원` : `${name} 복원 · 같은 이름의 파일이 있어 ${basename(file.path)}(으)로 복원했습니다.`);
     requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.sidebar [aria-current="page"]')?.focus());

@@ -147,6 +147,42 @@ export function addSpineRef(text: string, xml: string, place: { afterIdref?: str
   return { text: appendChild(text, parsed.spine, xml), index: refs.length };
 }
 
+/**
+ * 지정한 본문의 itemref 원문만 서로 바꾼다. 주석·공백과 화면에 없는 참조는 원래 자리에 둔다.
+ * 같은 본문을 여러 번 참조하면 경로만으로는 이동할 요소를 특정할 수 없다.
+ */
+export function reorderSpine(text: string, opfPath: string, paths: string[]): { text: string; spine: string[] } | null {
+  const opf = readOpf(text, opfPath);
+  if (!opf) return null;
+  const byId = new Map(opf.manifest.map((item) => [item.id, item]));
+  const wanted = new Set(paths);
+  const refs = new Map<string, OpfModel["spine"][number]>();
+  const slots: number[] = [];
+  for (const [index, ref] of opf.spine.entries()) {
+    const item = byId.get(ref.idref);
+    if (!item?.path || !wanted.has(item.path)) continue;
+    if (item.mediaType !== "application/xhtml+xml") return null;
+    slots.push(index);
+    refs.set(item.path, ref);
+  }
+  if (refs.size !== paths.length) return null;
+  const spine = opf.spine.map((ref) => ref.idref);
+  // 새 파일을 끼워 넣은 결과가 이미 원하는 순서면 중복 참조까지 그대로 둔다.
+  if ([...refs.keys()].every((path, index) => path === paths[index])) return { text, spine };
+  if (slots.length !== refs.size) return null;
+  const parts: string[] = [];
+  let cursor = 0;
+  for (const [index, slot] of slots.entries()) {
+    const { start, end } = opf.spine[slot].element;
+    const source = refs.get(paths[index])!;
+    parts.push(text.slice(cursor, start), text.slice(source.element.start, source.element.end));
+    spine[slot] = source.idref;
+    cursor = end;
+  }
+  parts.push(text.slice(cursor));
+  return { text: parts.join(""), spine };
+}
+
 export type RemovedItem = {
   text: string;
   itemXml: string;
