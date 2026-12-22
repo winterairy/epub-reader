@@ -15,6 +15,11 @@ const workbench = () => workbenchState.getState();
 
 /** 읽기 순서의 본문 페이지. */
 export const bodyPages = (): Page[] => project().docs.filter((doc) => doc.role === "body").map((doc) => ({ id: doc.id, text: doc.text }));
+// 편집기에 불러오지 못한 파일은 본문 위치가 사라졌는지 판별할 수 없다.
+function protectedPaths() {
+  const { docs, open } = project();
+  return new Set([...(open?.unreadablePaths ?? []), ...docs.filter((doc) => doc.role !== "body").map((doc) => doc.id)]);
+}
 
 /** 주석 페이지: 책 설정에서 고른 것, 없으면 링크로 찾은 것. */
 export function notesPagePath(): string | null {
@@ -80,7 +85,7 @@ export function notesReport(): { notes: string | null; missing: MissingNote[]; o
   if (!notesPath) return { notes: null, missing: [], orphans: [] };
   const pages = bodyPages();
   const notes = pages.find((page) => page.id === notesPath)!;
-  return { notes: notesPath, missing: pages.flatMap((page) => missingNotes(page, notes)), orphans: orphanEntries(notes, pages) };
+  return { notes: notesPath, missing: pages.flatMap((page) => missingNotes(page, notes)), orphans: orphanEntries(notes, pages, protectedPaths()) };
 }
 
 /** 주석 정리: 항목이 없는 링크에 항목을 만들고, 고른 고아 항목을 지운다. */
@@ -88,15 +93,22 @@ export function tidyNotes(create: MissingNote[], remove: Entry[]): void {
   const notesPath = notesPagePath();
   if (!notesPath) return;
   let made = 0;
+  let removed = 0;
   for (const missing of create) if (createEntry(missing)) made++;
   if (remove.length) {
     const pages = bodyPages();
     const notes = pages.find((page) => page.id === notesPath)!;
     // 만든 뒤의 글에서 같은 항목을 다시 찾는다(위치가 바뀌었으므로).
-    const ids = new Set(remove.map((entry) => entry.back.id));
-    const current = orphanEntries(notes, pages).filter((entry) => ids.has(entry.back.id));
-    project().setText(notesPath, removeEntries(notes, current));
-    refreshIfOpen(notesPath);
+    const selected = new Map(remove.map((entry) => [entry.back.id, entry.target]));
+    const current = orphanEntries(notes, pages, protectedPaths()).filter((entry) => {
+      const target = selected.get(entry.back.id);
+      return target?.path === entry.target.path && target.fragment === entry.target.fragment;
+    });
+    if (current.length) {
+      project().setText(notesPath, removeEntries(notes, current));
+      refreshIfOpen(notesPath);
+      removed = current.length;
+    }
   }
-  workbench().setNotice(`주석 정리 · 항목 ${made}개를 만들고 ${remove.length}개를 지웠습니다.`);
+  workbench().setNotice(`주석 정리 · 항목 ${made}개를 만들고 ${removed}개를 지웠습니다.`);
 }

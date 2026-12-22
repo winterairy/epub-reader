@@ -73,3 +73,50 @@ test("epub:type을 쓰는 책이면 새 항목에도 붙이고 번호 폭을 따
   expect(style.refType).toBe(true);
   expect(style.noteType).toBe(true);
 });
+
+test("중첩된 문단과 목록에서는 고아 항목만 제거한다", () => {
+  const chapter = page("t/chapter.xhtml", '<p><a href="notes.xhtml#b02" id="a02">둘</a></p>');
+  const orphan = '<p><a href="chapter.xhtml#a01" id="b01">하나</a>: 설명</p>';
+  const valid = '<p><a href="chapter.xhtml#a02" id="b02">둘</a>: 설명</p>';
+  for (const [body, expected] of [
+    [`<section><div>\n  ${orphan}\n  ${valid}\n</div></section>`, `<section><div>\n  ${valid}\n</div></section>`],
+    [`<section><ol><li>${orphan}</li><li>${valid}</li></ol></section>`, `<section><ol><li>${valid}</li></ol></section>`],
+  ]) {
+    const notes = page("t/notes.xhtml", body);
+    const orphans = orphanEntries(notes, [chapter, notes]);
+    expect(orphans.map(({ back }) => back.id)).toEqual(["b01"]);
+    expect(removeEntries(notes, orphans)).toBe(page(notes.id, expected).text);
+  }
+});
+
+test("여러 링크나 중복 id로 경계를 확정할 수 없는 항목은 삭제에서 제외한다", () => {
+  const chapter = page("t/chapter.xhtml", '<p id="a02">둘</p>');
+  const notes = page("t/notes.xhtml", `
+    <p><a href="chapter.xhtml#a01" id="b01">하나</a> <a href="chapter.xhtml#a02">둘</a></p>
+    <p><a href="chapter.xhtml#a03" id="b03">셋</a></p>
+    <p id="b03">같은 id</p>
+    <ol><li><p><a href="chapter.xhtml#a04" id="b04">넷</a></p><p>다른 문단</p></li></ol>
+  `);
+  expect(orphanEntries(notes, [chapter, notes])).toEqual([]);
+});
+
+test("사라진 파일을 가리키는 각주를 찾아도 일반 링크는 보존한다", () => {
+  const chapter = page("t/chapter.xhtml", '<p><a href="notes.xhtml#fn02" id="ref02">둘</a></p>');
+  const legacy = '<p><a href="removed.xhtml#ref01" id="fn01">하나</a>: 설명</p>';
+  const typed = '<p><a epub:type="backlink" href="removed.xhtml#start" id="back">셋</a>: 설명</p>';
+  const valid = '<p><a href="chapter.xhtml#ref02" id="fn02">둘</a>: 설명</p>';
+  const ordinary = '<p><a href="sources.xhtml#source" id="citation">출처</a></p>';
+  const nonBody = '<p><a href="toc.xhtml#a03" id="b03">목차</a></p>';
+  const notes = page("t/notes.xhtml", `${legacy}\n${typed}\n${valid}\n${ordinary}\n${nonBody}`);
+  const orphans = orphanEntries(notes, [chapter, notes], new Set(["t/toc.xhtml"]));
+  expect(orphans.map(({ back }) => back.id)).toEqual(["fn01", "back"]);
+  expect(removeEntries(notes, orphans)).toBe(page(notes.id, `${valid}\n${ordinary}\n${nonBody}`).text);
+});
+
+test("목록 형식 주석에 추가한 항목도 목록 항목으로 감싼다", () => {
+  const chapter = page("t/chapter.xhtml", '<p><a href="notes.xhtml#b01" id="a01">하나</a><a href="notes.xhtml#b02" id="a02">둘</a></p>');
+  const notes = page("t/notes.xhtml", '<ol><li><p><a href="chapter.xhtml#a02" id="b02">둘</a>: 설명</p></li></ol>');
+  const missing = missingNotes(chapter, notes)[0];
+  const updated = addEntryFor(missing, notes, [chapter, notes]);
+  expect(updated).toContain('<ol><li><p><a href="chapter.xhtml#a01" id="b01">하나</a>: </p></li>\n<li>');
+});

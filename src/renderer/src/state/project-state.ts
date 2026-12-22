@@ -6,7 +6,9 @@ import { isDirtyDoc, type Doc } from "../lib/documents";
 // 열린 책의 내용(design.md 5.1, 13.4의 project 상태): 세션, 파일별 편집 중 내용과 디스크 내용, 책 정보, 휴지통.
 // 디스크를 바꾸는 일은 commands/가 ProjectStore로 하고, 성공한 결과만 여기에 반영한다.
 
-export type OpenBook = Pick<ProjectSnapshot, "sessionId" | "displayPath" | "opfPath" | "book" | "warnings">;
+export type OpenBook = Pick<ProjectSnapshot, "sessionId" | "displayPath" | "opfPath" | "book" | "warnings"> & {
+  unreadablePaths?: string[];
+};
 
 type ProjectValues = {
   /** 열린 책. 없으면 시작 화면(AC-01-31). */

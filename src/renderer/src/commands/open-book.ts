@@ -59,7 +59,7 @@ export async function applyOpened(result: Result<ProjectSnapshot> | null, failur
   }
   for (const doc of project().docs) if (doc.imageUrl) URL.revokeObjectURL(doc.imageUrl);
   project().load(
-    { sessionId: snapshot.sessionId, displayPath: snapshot.displayPath, opfPath: snapshot.opfPath, book: snapshot.book, warnings: snapshot.warnings },
+    { sessionId: snapshot.sessionId, displayPath: snapshot.displayPath, opfPath: snapshot.opfPath, book: snapshot.book, warnings: snapshot.warnings, unreadablePaths: unreadable },
     docs, snapshot.trash,
   );
   project().setNotesPage(snapshot.notesPage);
