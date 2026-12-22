@@ -1,6 +1,7 @@
 import type { ProjectSnapshot, Result } from "../../../shared/ipc";
 import { NEW_BOOK } from "../../../core/new-book";
-import { orderPages, type Doc, type DocKind } from "../lib/documents";
+import { basename } from "../../../shared/paths";
+import { withPageName, orderPages, type Doc, type DocKind } from "../lib/documents";
 import { isDirty, projectState } from "../state/project-state";
 import { ask } from "../state/prompt-state";
 import { reviewDemoState } from "../state/review-demo-state";
@@ -94,6 +95,7 @@ async function offerRecovery(recovery: NonNullable<ProjectSnapshot["recovery"]>)
       return;
     }
     const { state, texts } = loaded.value;
+    const names = new Map(state.displayNameChanges?.map(({ path, name }) => [path, name ?? basename(path)]));
     project().setDocs((docs) => {
       let next = docs.map((doc) => (texts[doc.id] !== undefined && doc.kind !== "image" ? { ...doc, text: texts[doc.id] } : doc));
       for (const create of state.creates) {
@@ -106,11 +108,17 @@ async function offerRecovery(recovery: NonNullable<ProjectSnapshot["recovery"]>)
         };
         next = insertDoc(next, doc, create.role === "image" ? undefined : create.insertAfter ?? undefined);
       }
+      next = next.map((doc) => {
+        const name = names.get(doc.id);
+        if (doc.role !== "body" || name === undefined) return doc;
+        names.delete(doc.id);
+        return withPageName(doc, name);
+      });
       return state.pageOrder ? orderPages(next, state.pageOrder) : next;
     });
     if (state.book) project().setBook(state.book);
     project().bumpRevision();
-    workbench().setNotice("마지막 편집 내용을 복구했습니다. 저장하면 프로젝트 폴더에 반영됩니다.");
+    workbench().setNotice(names.size ? `복구할 페이지가 없어 표시 이름 ${names.size}개를 건너뛰었습니다.` : "마지막 편집 내용을 복구했습니다. 저장하면 프로젝트 폴더에 반영됩니다.");
     return;
   }
 }

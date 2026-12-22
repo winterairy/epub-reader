@@ -6,6 +6,8 @@ export type Doc = {
   id: string;
   /** 표시 이름(3.4). */
   name: string;
+  /** 이름을 편집한 경우의 저장 기준. */
+  savedName?: string;
   kind: DocKind;
   role: FileRole;
   /** 편집 중 내용. 이미지는 빈 글. */
@@ -20,7 +22,13 @@ export type Doc = {
   imageUrl?: string;
 };
 
-export const isDirtyDoc = (doc: Doc) => doc.isNew || doc.text !== doc.saved;
+export const nameChanged = (doc: Doc) => doc.savedName !== undefined && doc.savedName !== doc.name;
+export const isDirtyDoc = (doc: Doc) => doc.isNew || doc.text !== doc.saved || nameChanged(doc);
+
+export function withPageName(doc: Doc, name: string): Doc {
+  if (doc.role !== "body" || doc.name === name) return doc;
+  return { ...doc, name, savedName: doc.isNew ? undefined : doc.savedName ?? doc.name };
+}
 
 export const pagePaths = (docs: Doc[]) => docs.filter((doc) => doc.role === "body").map((doc) => doc.id);
 
@@ -36,13 +44,24 @@ export function orderPages(docs: Doc[], paths: string[]): Doc[] {
 /** 1단계에서 휴지통으로 옮길 수 있는 역할(5.5, AC-01-55). */
 export const canDelete = (doc: Doc) => doc.role === "body" || doc.role === "style" || doc.role === "image";
 
+/** 같은 표시 이름을 가진 페이지도 링크와 주석 설정에서 경로로 구분한다. */
+export function pageOptions(docs: Doc[]) {
+  const pages = docs.filter((doc) => doc.role === "body");
+  const counts = new Map<string, number>();
+  for (const page of pages) counts.set(page.name, (counts.get(page.name) ?? 0) + 1);
+  return pages.map(({ id, name }) => ({ value: id, label: counts.get(name)! > 1 ? `${name} · ${id}` : name }));
+}
+
 export function uniqueName(name: string, docs: Doc[], duplicate = false): string {
   const dot = name.lastIndexOf(".");
   const stem = dot > 0 ? name.slice(0, dot) : name;
   const extension = dot > 0 ? name.slice(dot) : "";
-  const base = duplicate ? `${stem} 복사본` : stem;
-  let candidate = `${base}${extension}`;
-  for (let number = 2; docs.some((doc) => doc.name === candidate); number++)
-    candidate = `${base}${duplicate ? " " : ""}${number}${extension}`;
-  return candidate;
+  const used = new Set(docs.map((doc) => doc.name));
+  for (let i = 1; ; i++) {
+    const suffix = (duplicate ? " 복사본" : "") + (i === 1 ? "" : duplicate ? ` ${i}` : String(i));
+    const ext = extension.length + suffix.length < 200 ? extension : "";
+    const prefix = (ext ? stem : name).slice(0, 200 - suffix.length - ext.length).replace(/[\uD800-\uDBFF]$/, "");
+    const candidate = `${prefix}${suffix}${ext}`;
+    if (!used.has(candidate)) return candidate;
+  }
 }

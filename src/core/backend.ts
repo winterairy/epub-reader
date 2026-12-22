@@ -226,7 +226,7 @@ export function createBackend(platform: Platform): Backend {
       const open = session(request.sessionId);
       if (!open) return stale();
       const result = await open.session.save(request);
-      if (result.ok && result.value.opf.status !== "failed" && result.value.files.every((file) => file.status !== "failed")) {
+      if (result.ok && !result.value.displayNameError && result.value.opf.status !== "failed" && result.value.files.every((file) => file.status !== "failed")) {
         await open.recovery.discard();
         if (request.book) await remember(open.realPath, open.session.model.book.title);
       }

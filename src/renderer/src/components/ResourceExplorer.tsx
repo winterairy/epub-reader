@@ -2,6 +2,7 @@ import { useRef, useState, type DragEvent } from "react";
 import { ContextMenu, DropdownMenu } from "radix-ui";
 import { ArrowDownIcon, ArrowUpIcon, CodeBracketIcon, DocumentDuplicateIcon, DocumentTextIcon, PhotoIcon, PlusIcon, TrashIcon } from "@heroicons/react/24/outline";
 import { canDelete, isDirtyDoc, type Doc, type DocKind } from "../lib/documents";
+import { PageNameDialog } from "./dialogs/PageNameDialog";
 import { Button } from "./ui/button";
 import { IconButton } from "./IconButton";
 import { TrashBin, type TrashItem } from "./TrashBin";
@@ -20,7 +21,7 @@ function dropSide(event: DragEvent<HTMLButtonElement>): Side {
   return event.clientY < rect.top + rect.height / 2 ? "before" : "after";
 }
 
-export function ResourceExplorer({ title, docs, codeOnly, trash, activeId, onOpen, onPin, onMove, onAdd, onDuplicate, onDelete, onRestore, onPurge }: {
+export function ResourceExplorer({ title, docs, codeOnly, trash, activeId, onOpen, onPin, onMove, onRename, onAdd, onDuplicate, onDelete, onRestore, onPurge }: {
   title: string;
   docs: Doc[];
   /** 코드 편집 전용인 본문 파일(AC-04-17). */
@@ -32,12 +33,16 @@ export function ResourceExplorer({ title, docs, codeOnly, trash, activeId, onOpe
   /** 두 번 누름: 고정 탭으로 연다. */
   onPin: (id: string) => void;
   onMove: (id: string, target: string, side: Side) => void;
+  onRename: (doc: Doc, name: string) => boolean;
   onAdd: (kind: DocKind, afterId?: string) => void;
   onDuplicate: (id: string) => void;
   onDelete: (id: string) => void;
   onRestore: (id: string) => void;
   onPurge: (id?: string) => void;
 }) {
+  const [renaming, setRenaming] = useState<Doc | null>(null);
+  const counts = new Map<string, number>();
+  for (const doc of docs) if (doc.kind === "html") counts.set(doc.name, (counts.get(doc.name) ?? 0) + 1);
   const [deleting, setDeleting] = useState<Doc | null>(null);
   const [expanded, setExpanded] = useState<Record<DocKind, boolean>>({ html: true, css: true, image: true });
   const section = useRef<HTMLDivElement>(null);
@@ -105,10 +110,16 @@ export function ResourceExplorer({ title, docs, codeOnly, trash, activeId, onOpe
                     {...(doc.role === "body" && {
                       "data-page": doc.id,
                       "data-drop": drop?.id === doc.id ? drop.side : undefined,
-                      "aria-keyshortcuts": "Alt+ArrowUp Alt+ArrowDown",
-                      title: "드래그하거나 Alt + ↑ / ↓ 키로 페이지 이동",
+                      "aria-keyshortcuts": "F2 Alt+ArrowUp Alt+ArrowDown",
+                      title: `${doc.name} · ${doc.id}\nF2로 표시 이름 변경 · 드래그하거나 Alt + ↑ / ↓ 키로 페이지 이동`,
                       draggable: true,
                       onKeyDown: (event) => {
+                        if (event.key === "F2" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+                          event.preventDefault();
+                          returnFocus.current = event.currentTarget;
+                          setRenaming(doc);
+                          return;
+                        }
                         if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
                         if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
                         event.preventDefault();
@@ -140,17 +151,20 @@ export function ResourceExplorer({ title, docs, codeOnly, trash, activeId, onOpe
                     onClick={() => onOpen(doc.id)} onDoubleClick={() => onPin(doc.id)} onContextMenu={(event) => { returnFocus.current = event.currentTarget; }}>
                     <Icon className={`file-icon size-4 ${kind === "css" ? "css" : ""}`} aria-hidden="true" />
                     <span className="page-name">{doc.name}</span>
+                    {doc.kind === "html" && (counts.get(doc.name) ?? 0) > 1 &&
+                      <span className="max-w-1/2 truncate text-muted-foreground" dir="rtl" title={doc.id}><bdi dir="ltr">{doc.id}</bdi></span>}
                     {codeOnly?.has(doc.id) && <span className="code-only-badge" title="코드 편집 전용">코드<span className="sr-only"> 편집 전용</span></span>}
                     {isDirtyDoc(doc) && <span className="dirty-dot" aria-label="저장하지 않음">●</span>}
                   </Button>
                 </ContextMenu.Trigger>
                 <ContextMenu.Portal>
                   <ContextMenu.Content className="page-context-menu" onCloseAutoFocus={(event) => {
-                    if (deleting) event.preventDefault();
+                    if (deleting || renaming) event.preventDefault();
                   }}>
                     <ContextMenu.Item onSelect={() => onOpen(doc.id)}><Icon aria-hidden="true" /> {label} 열기</ContextMenu.Item>
                     {doc.role === "body" && (
                       <>
+                        <ContextMenu.Item onSelect={() => setRenaming(doc)}>표시 이름 변경… <kbd>F2</kbd></ContextMenu.Item>
                         <ContextMenu.Item disabled={items[index - 1]?.role !== "body"}
                           onSelect={() => move(returnFocus.current!, items[index - 1], "before")}>
                           <ArrowUpIcon aria-hidden="true" /> 위로 이동 <kbd>Alt + ↑</kbd>
@@ -194,6 +208,10 @@ export function ResourceExplorer({ title, docs, codeOnly, trash, activeId, onOpe
         if (doc) setExpanded((current) => ({ ...current, [doc.kind]: true }));
         onRestore(id);
       }} onPurge={onPurge} />
+      {renaming && <PageNameDialog doc={renaming} onApply={onRename} onClose={() => {
+        setRenaming(null);
+        requestAnimationFrame(() => returnFocus.current?.focus());
+      }} />}
       <AlertDialog open={deleting !== null} onOpenChange={(open) => { if (!open) setDeleting(null); }}>
         <AlertDialogContent onCloseAutoFocus={(event) => {
           event.preventDefault();

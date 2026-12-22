@@ -90,6 +90,9 @@ const S = { sessionId };
 const L = { discardUnsaved: z.boolean() };
 const bookInfo = z.object({ title: z.string().max(MAX_TITLE), author: z.string().max(MAX_TITLE), language: z.string().max(100) }).strict();
 const displayName = z.string().min(1).max(200);
+export const pageDisplayName = z.string().min(1).max(200).refine((name) => name === name.trim() && !/\p{Cc}/u.test(name));
+const displayNameChanges = z.array(z.object({ path: relPath, name: pageDisplayName.nullable() }).strict())
+  .max(MAX_SAVE_ITEMS).refine((items) => new Set(items.map((item) => item.path)).size === items.length);
 const pageOrder = z.array(relPath).min(1).max(EPUB_LIMITS.entryCount).refine((paths) => new Set(paths).size === paths.length);
 
 export const saveRequestSchema = z.object({
@@ -97,19 +100,22 @@ export const saveRequestSchema = z.object({
   book: bookInfo.optional(),
   /** 탐색기에 표시된 본문 경로의 순서. 새 본문도 포함한다. */
   pageOrder: pageOrder.optional(),
+  displayNameChanges: displayNameChanges.optional(),
   writes: z.array(z.object({ path: relPath, text, baseHash: z.string().max(64) }).strict()),
   creates: z.array(z.discriminatedUnion("role", [
-    z.object({ path: relPath, role: z.literal("body"), text, displayName, insertAfter: relPath.nullable() }).strict(),
+    z.object({ path: relPath, role: z.literal("body"), text, displayName: pageDisplayName, insertAfter: relPath.nullable() }).strict(),
     z.object({ path: relPath, role: z.literal("style"), text, displayName, insertAfter: relPath.nullable() }).strict(),
     z.object({ path: relPath, role: z.literal("image"), stageId: token, displayName }).strict(),
   ])),
 }).strict().refine((request) => request.writes.length + request.creates.length <= MAX_SAVE_ITEMS, "too many items");
 export type SaveRequest = z.infer<typeof saveRequestSchema>;
 export type SaveResult = Result<{
+  displayNameError?: AppError;
   files: { path: string; status: "written" | "unchanged" | "failed"; hash?: string; error?: AppError }[];
   opf: { status: "written" | "unchanged" | "failed"; hash?: string; error?: AppError };
 }>;
 export const recoveryStateSchema = z.object({
+  displayNameChanges: displayNameChanges.optional(),
   book: bookInfo.nullable(), creates: saveRequestSchema.shape.creates.max(MAX_SAVE_ITEMS), pageOrder: pageOrder.optional(),
 }).strict();
 export type RecoveryState = z.infer<typeof recoveryStateSchema>;
@@ -136,7 +142,7 @@ export const channelInputs = {
     z.object({ kind: z.literal("staged"), stageId: token }).strict(),
   ]) }).strict(),
   "image:pickAndStage": z.object(S).strict(),
-  // displayName은 아직 저장하지 않은 새 파일의 표시 이름(project.json에 아직 없음). 2026-12-09 구현 때 더함.
+  // 새 파일 또는 표시 이름을 바꾼 본문은 현재 화면의 이름도 보관한다.
   "trash:move": z.object({ ...S, path: relPath, text: text.optional(), displayName: displayName.optional() }).strict(),
   "trash:restore": z.object({ ...S, id: z.uuid() }).strict(),
   "trash:purge": z.object({ ...S, ids: z.union([z.array(z.uuid()).max(10000), z.literal("all")]) }).strict(),

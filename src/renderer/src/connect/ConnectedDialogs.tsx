@@ -1,6 +1,6 @@
 import { AUTO_NOTES, StudioDialogs } from "../components/StudioDialogs";
 import { errorText } from "../commands/errors";
-import type { Doc } from "../lib/documents";
+import { pageOptions, type Doc } from "../lib/documents";
 import { findNotesPage } from "../lib/notes";
 import { createFromDialog, openRecentItem } from "../commands/open-book";
 import { changedDocs } from "../lib/diff-docs";
@@ -15,10 +15,11 @@ const workbench = () => workbenchState.getState();
 function notesOptions(docs: Doc[]): { value: string; label: string }[] {
   const pages = docs.filter((doc) => doc.role === "body");
   const found = findNotesPage(pages.map((doc) => ({ id: doc.id, text: doc.text })));
-  const foundName = pages.find((doc) => doc.id === found)?.name;
+  const options = pageOptions(pages);
+  const foundName = options.find((option) => option.value === found)?.label;
   return [
     { value: AUTO_NOTES, label: foundName ? `앱이 찾기 (지금: ${foundName})` : "앱이 찾기 (없으면 caption.xhtml을 만듦)" },
-    ...pages.map((doc) => ({ value: doc.id, label: doc.name })),
+    ...options,
   ];
 }
 

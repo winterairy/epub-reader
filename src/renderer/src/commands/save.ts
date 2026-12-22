@@ -1,5 +1,6 @@
 import type { SaveRequest } from "../../../shared/ipc";
-import { pagePaths } from "../lib/documents";
+import { basename } from "../../../shared/paths";
+import { nameChanged, pagePaths } from "../lib/documents";
 import { parseXhtml } from "../lib/xhtml/check";
 import { isDirty, orderChanged, projectState, sameBook } from "../state/project-state";
 import { workbenchState } from "../state/workbench-state";
@@ -23,9 +24,11 @@ export function buildSaveRequest(): SaveRequest | null {
       ? { path: doc.id, role: "image" as const, stageId: doc.stageId!, displayName: doc.name }
       : { path: doc.id, role: doc.kind === "css" ? ("style" as const) : ("body" as const), text: doc.text, displayName: doc.name,
           insertAfter: pageOrder?.[pageOrder.indexOf(doc.id) - 1] ?? null });
+  const displayNameChanges = docs.filter((doc) => !doc.isNew && nameChanged(doc))
+    .map((doc) => ({ path: doc.id, name: doc.name === basename(doc.id) ? null : doc.name }));
   const bookChanged = !sameBook(book, savedBook);
-  if (!writes.length && !creates.length && !bookChanged && !pageOrder) return null;
-  return { sessionId: open.sessionId, ...(bookChanged ? { book } : {}), pageOrder, writes, creates };
+  if (!writes.length && !creates.length && !bookChanged && !pageOrder && !displayNameChanges.length) return null;
+  return { sessionId: open.sessionId, ...(bookChanged ? { book } : {}), pageOrder, writes, creates, displayNameChanges: displayNameChanges.length ? displayNameChanges : undefined };
 }
 
 /** 저장한다. 전부 성공하면 true. 열린 책이 없거나 바뀐 것이 없으면 아무것도 하지 않고 true(AC-01-17, 32). */
@@ -46,15 +49,19 @@ export async function saveBook(): Promise<boolean> {
       workbench().setNotice(`저장하지 못했습니다: ${errorText(result.error)}`);
       return false;
     }
-    const { files, opf } = result.value;
+    const { files, opf, displayNameError } = result.value;
+    const names = new Map(request.displayNameChanges?.map(({ path, name }) => [path, name ?? basename(path)]));
     const opfSaved = opf.status !== "failed";
     const saved = new Set(files.filter((file) => file.status !== "failed").map((file) => file.path));
     const sent = new Map([...request.writes, ...request.creates].map((item) => [item.path, "text" in item ? item.text : ""]));
     const createPaths = new Set(request.creates.map((create) => create.path));
     // 새 파일은 OPF까지 써야 저장된 것이다. 실패하면 다음 저장에서 다시 보낸다(5.2의 6).
     project().setDocs((docs) => docs.map((doc) => {
+      const name = names.get(doc.id);
+      if (name !== undefined && opfSaved && !displayNameError) doc = { ...doc, savedName: name };
       if (!saved.has(doc.id)) return doc;
-      if (createPaths.has(doc.id)) return opfSaved ? { ...doc, isNew: false, saved: sent.get(doc.id) ?? doc.text } : doc;
+      if (createPaths.has(doc.id)) return opfSaved ? { ...doc, isNew: false, saved: sent.get(doc.id) ?? doc.text,
+        savedName: displayNameError && doc.role === "body" ? basename(doc.id) : undefined } : doc;
       return { ...doc, saved: sent.get(doc.id) ?? doc.saved };
     }), opfSaved ? request.pageOrder : undefined);
     if (request.book && opfSaved) project().setSavedBook(request.book);
@@ -63,6 +70,10 @@ export async function saveBook(): Promise<boolean> {
       const first = failed[0]?.error ?? opf.error;
       const names = failed.map((file) => project().docs.find((doc) => doc.id === file.path)?.name ?? file.path);
       workbench().setNotice(`일부를 저장하지 못했습니다${names.length ? `(${names.join(", ")})` : "(책 정보 파일)"}: ${first ? errorText(first) : ""} 저장하지 못한 항목은 미저장으로 남았습니다.`);
+      return false;
+    }
+    if (displayNameError) {
+      workbench().setNotice(isDirty(project()) ? "페이지 이름을 저장하지 못했습니다. Ctrl+S로 다시 시도하세요." : "표시 이름을 저장하지 못했습니다. 파일은 저장됐습니다.");
       return false;
     }
     const remaining = isDirty(project());

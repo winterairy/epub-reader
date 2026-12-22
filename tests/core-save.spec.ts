@@ -75,6 +75,43 @@ test("저장은 바뀐 파일과 OPF만 쓰고 새 파일은 목차를 바꾸지
   expect(new Map([...files].map(([path, entry]) => [path, entry.mtimeMs]))).toEqual(mtimes);
 });
 
+test("표시 이름만 바꾸고 초기화하면 프로젝트 설정 외에는 건드리지 않는다", async () => {
+  const { session, files } = await newSession();
+  const before = new Map(files);
+  const path = NEW_BOOK.bodyPath;
+  const saveName = (name: string | null) => session.save({ sessionId: "s", writes: [], creates: [], displayNameChanges: [{ path, name }] });
+  const name = () => session.model.files.find((file) => file.path === path)?.displayName;
+  value(await saveName("첫 만남"));
+  expect(name()).toBe("첫 만남");
+  value(await saveName(null));
+  expect(name()).toBe("chapter-001.xhtml");
+  for (const [key, file] of before) if (key !== ".epub-studio/project.json") expect(files.get(key)).toEqual(file);
+  for (const change of [{ path, name: "  " }, { path: NEW_BOOK.navPath, name: "목차" }, { path, name: "a\nb" }]) {
+    expect((await session.save({ sessionId: "s", writes: [], creates: [], displayNameChanges: [change] })).ok).toBe(false);
+  }
+});
+
+test("새 본문의 표시 이름 저장 실패 후 파일을 다시 만들지 않고 이름만 재시도한다", async () => {
+  const { session, files } = await newSession();
+  const path = "OEBPS/text/extra.xhtml";
+  const fs = session.fs;
+  const replace = fs.replace.bind(fs);
+  fs.replace = async (target, bytes) => {
+    if (target === ".epub-studio/project.json") throw new (await import("../src/core/fs-port")).FsError("FILE_LOCKED", target);
+    return replace(target, bytes);
+  };
+  const result = value(await session.save({ sessionId: "s", writes: [], creates: [
+    { path, role: "body", displayName: "새 장", insertAfter: NEW_BOOK.bodyPath, text: "<p>글</p>" },
+  ] }));
+  expect(result.opf.status).toBe("written");
+  expect(result.displayNameError).toBeDefined();
+  const written = files.get(path);
+  fs.replace = replace;
+  value(await session.save({ sessionId: "s", writes: [], creates: [], displayNameChanges: [{ path, name: "새 장" }] }));
+  expect(files.get(path)).toEqual(written);
+  expect(session.model.files.find((file) => file.path === path)?.displayName).toBe("새 장");
+});
+
 test("저장 사전 검사에서 실패하면 아무 파일도 쓰지 않는다 (AC-01-18, 23)", async () => {
   const { session, files } = await newSession();
   const before = new Map([...files].map(([path, entry]) => [path, entry.mtimeMs]));

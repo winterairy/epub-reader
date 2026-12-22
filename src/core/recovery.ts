@@ -150,7 +150,7 @@ export class RecoveryStore {
     const meta = await this.serial(() => this.readMeta());
     if (!meta) return null;
     const paths = Object.keys(meta.files);
-    if (!paths.length && !meta.state.book && !meta.state.creates.length && !meta.state.pageOrder) return null;
+    if (!paths.length && !meta.state.book && !meta.state.creates.length && !meta.state.pageOrder && !meta.state.displayNameChanges?.length) return null;
     const changedOutside: string[] = [];
     for (const path of paths) {
       const bytes = await diskBytes(path).catch(() => null);

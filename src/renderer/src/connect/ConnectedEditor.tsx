@@ -7,7 +7,7 @@ import { WelcomeScreen } from "../components/workbench/WelcomeScreen";
 import { runCommand } from "../commands/dispatch";
 import { richReasonText } from "../commands/errors";
 import { addDocument, ensureImage } from "../commands/items";
-import { isDirtyDoc, type Doc } from "../lib/documents";
+import { pageOptions, isDirtyDoc, type Doc } from "../lib/documents";
 import { joinBody, splitBody, type BodyParts } from "../lib/xhtml-body";
 import { formatBlockReason } from "../lib/xhtml/check";
 import { setNoteChecker, setXhtmlFormatter } from "../monaco";
@@ -82,7 +82,7 @@ export function ConnectedEditor({ children }: {
   setImageResolver(resolveImage);
   // 링크 대화상자의 책 안 페이지(읽기 순서)와 그 안의 id 위치. 위치는 페이지를 고를 때만 읽는다.
   const linkTargets: LinkTargets = {
-    pages: active?.kind === "html" ? docs.filter((doc) => doc.role === "body").map((doc) => ({ label: doc.name, href: relativeHref(active.id, doc.id) })) : [],
+    pages: active?.kind === "html" ? pageOptions(docs).map(({ label, value }) => ({ label, href: relativeHref(active.id, value) })) : [],
     anchorsFor: (href) => {
       const target = active ? resolveHref(active.id, href) : null;
       const doc = target?.kind === "path" ? projectState.getState().docs.find((item) => item.id === target.path) : undefined;

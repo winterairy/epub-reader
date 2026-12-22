@@ -19,7 +19,7 @@ export function startRecoverySync(): () => void {
   function stateOf(): RecoveryState {
     const request = buildSaveRequest();
     const { book, savedBook } = project();
-    return { book: sameBook(book, savedBook) ? null : book, creates: request?.creates ?? [], pageOrder: request?.pageOrder };
+    return { book: sameBook(book, savedBook) ? null : book, creates: request?.creates ?? [], pageOrder: request?.pageOrder, displayNameChanges: request?.displayNameChanges };
   }
 
   async function flush() {
@@ -79,8 +79,9 @@ export function startRecoverySync(): () => void {
       || next.docs.length !== previous.docs.length || next.docs.some((doc, index) => doc.id !== previous.docs[index].id);
     for (const doc of next.docs) {
       const old = before.get(doc.id);
-      if (!old) structural = true;
-      else if (old.text !== doc.text || old.saved !== doc.saved) {
+      if (!old) { structural = true; continue; }
+      if (doc.name !== old.name || doc.savedName !== old.savedName) structural = true;
+      if (old.text !== doc.text || old.saved !== doc.saved) {
         pending.add(doc.id);
       }
     }

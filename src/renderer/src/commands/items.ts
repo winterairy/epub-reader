@@ -1,6 +1,7 @@
 import { bodyDocument } from "../../../core/new-book";
 import { basename, dirname, joinPath, relativeHref } from "../../../shared/paths";
-import { orderPages, pagePaths, uniqueName, type Doc, type DocKind } from "../lib/documents";
+import { pageDisplayName } from "../../../shared/ipc";
+import { nameChanged, withPageName, orderPages, pagePaths, uniqueName, type Doc, type DocKind } from "../lib/documents";
 import { projectState } from "../state/project-state";
 import { workbenchState } from "../state/workbench-state";
 import { projectStore } from "../store";
@@ -92,6 +93,14 @@ export function addDocument(kind: DocKind, afterId?: string, duplicate = false):
   workbench().setNotice(`${doc.name} ${duplicate ? "복제" : "추가"} · 저장하면 프로젝트 폴더에 파일이 만들어집니다.`);
 }
 
+export function renamePage(target: Doc, name: string) {
+  const { open, busy, docs, setDocs } = project();
+  if (!open || busy || !docs.includes(target) || target.role !== "body") return false;
+  if (!pageDisplayName.safeParse(name).success) return false;
+  if (target.name !== name) setDocs((items) => items.map((item) => item === target ? withPageName(item, name) : item));
+  return true;
+}
+
 export function movePage(id: string, target: string, side: "before" | "after"): void {
   const { open, docs, busy } = project();
   if (!open || busy || id === target) return;
@@ -146,7 +155,7 @@ export async function deleteDocument(id: string): Promise<void> {
   project().setBusy(true);
   try {
     const moved = await projectStore().trashMove({
-      sessionId: open.sessionId, path: id, ...(doc.kind !== "image" ? { text: doc.text } : {}), ...(doc.isNew ? { displayName: doc.name } : {}),
+      sessionId: open.sessionId, path: id, ...(doc.kind !== "image" ? { text: doc.text } : {}), ...(doc.isNew || nameChanged(doc) ? { displayName: doc.name } : {}),
     });
     if (!moved.ok) {
       workbench().setNotice(`${doc.name}을 휴지통으로 옮기지 못했습니다: ${errorText(moved.error)}`);

@@ -8,7 +8,7 @@ import {
 } from "./opf-edit";
 import { openProject, type OpenedProject } from "./project";
 import { liveToken, mergeOrder, replaceToken, restorePlace, storedOrder, trashToken } from "./trash-order";
-import { fail, ok, type AppError, type FileEntry, type Result, type SaveRequest, type SaveResult, type StagedImage } from "../shared/ipc";
+import { fail, ok, pageDisplayName, type AppError, type FileEntry, type Result, type SaveRequest, type SaveResult, type StagedImage } from "../shared/ipc";
 import { MAX_IMAGE_BATCH_BYTES, MAX_IMAGE_BYTES, MAX_READ_BYTES, MAX_SAVE_BYTES } from "../shared/limits";
 import { APP_DIR, basename, checkComponent, checkRelPath, dirname, findCollision, isAppPath, joinPath, relativeHref } from "../shared/paths";
 import { emptyProjectFile, PROJECT_FILE_PATH, readProjectFile, writeProjectFile, type ProjectFile, type TrashEntry } from "../shared/project-file";
@@ -195,7 +195,8 @@ export class ProjectSession {
 
   private async saveNow(request: SaveRequest): Promise<SaveResult> {
     const files: Extract<SaveResult, { ok: true }>["value"]["files"] = [];
-    if (!request.book && !request.pageOrder && !request.writes.length && !request.creates.length) return ok({ files, opf: { status: "unchanged" } });
+    const names = request.displayNameChanges ?? [];
+    if (!names.length && !request.book && !request.pageOrder && !request.writes.length && !request.creates.length) return ok({ files, opf: { status: "unchanged" } });
     const opfPath = this.opened.model.opfPath;
 
     // 2. 사전 검사: 디스크를 바꾸기 전에 전부.
@@ -206,6 +207,13 @@ export class ProjectSession {
       listed = new Map((await this.fs.listFiles()).map((file) => [file.path.toLowerCase(), file.path]));
     } catch (error) {
       return { ok: false, error: asError(error) };
+    }
+    if (names.length) {
+      const pages = new Set(visiblePages(this.model.files));
+      for (const { path, name } of names) {
+        if (!pages.delete(path) || !listed.has(path.toLowerCase()) || (name !== null && !pageDisplayName.safeParse(name).success))
+          return fail("INVALID_REQUEST", { path, detail: "DISPLAY_NAME" });
+      }
     }
     const all = [...request.writes.map((write) => write.path), ...request.creates.map((create) => create.path)];
     for (const path of all) {
@@ -333,22 +341,30 @@ export class ProjectSession {
         stopped = true;
       }
     }
-    // 표시 이름이 생겼을 때만 project.json을 쓴다. 실패해도 파일은 이미 저장되었으므로 이름만 잃는다.
+    // 파일과 OPF가 이미 저장됐으면 표시 이름 실패만 별도로 돌려준다.
+    let displayNameError: AppError | undefined;
     const named = request.creates.filter((create) => files.some((file) => file.path === create.path && file.status !== "failed"));
-    if (!stopped && named.length) {
+    if (!stopped && (named.length || names.length)) {
       const projectFile = current.projectFile ?? this.newProjectFile();
       const displayNames = { ...projectFile.displayNames };
-      for (const create of named) displayNames[create.path] = create.displayName;
+      for (const create of named) {
+        if (create.role === "body" && create.displayName === basename(create.path)) delete displayNames[create.path];
+        else displayNames[create.path] = create.displayName;
+      }
+      for (const { path, name } of names) {
+        if (name === null || name === basename(path)) delete displayNames[path];
+        else displayNames[path] = name;
+      }
       try {
         await this.writeProject({ ...projectFile, displayNames, trash: this.liveTrash(projectFile, opfText) }, current.projectFile !== null);
-      } catch {
-        // 표시 이름은 다음 저장 때 다시 시도하지 않는다. 파일 이름이 대신 보인다.
+      } catch (error) {
+        displayNameError = asError(error);
       }
     }
     for (const create of request.creates) if (create.role === "image" && files.some((file) => file.path === create.path && file.status !== "failed"))
       this.staged.delete(create.stageId);
     await this.reload();
-    return ok({ files, opf });
+    return ok({ files, opf, displayNameError });
   }
 
   /** 5.5: 끝나지 않은 삭제(원래 파일이 아직 OPF에 있는 휴지통 항목)는 project.json을 쓸 때 정리한다. */
@@ -407,7 +423,7 @@ export class ProjectSession {
     const storedName = basename(path);
     const entry: TrashEntry = {
       id, originalPath: path, role,
-      displayName: (unsaved ? (newName ?? staged?.[1].displayName ?? null) : projectFile.displayNames[path]) ?? null,
+      displayName: newName ?? (unsaved ? staged?.[1].displayName : projectFile.displayNames[path]) ?? null,
       deletedAt: new Date().toISOString(),
       storedName, size: bytes.length,
       manifest: removed ? { itemXml: removed.itemXml } : null,
